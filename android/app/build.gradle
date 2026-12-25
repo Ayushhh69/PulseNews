@@ -3,6 +3,18 @@ apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
 /**
+ * Push notifications (Firebase Cloud Messaging) are optional. Everything Firebase is switched
+ * on by the presence of android/app/google-services.json, the file downloaded from the Firebase
+ * console: the Google services plugin, the Firebase libraries, and the one source file that
+ * uses them (src/firebase/java). Without the file none of it is part of the build, and the app
+ * reports that notifications are not set up (see the README, "Push notifications").
+ */
+def hasFirebaseConfig = file("google-services.json").exists()
+if (hasFirebaseConfig) {
+    apply plugin: "com.google.gms.google-services"
+}
+
+/**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */
@@ -78,6 +90,13 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.pulsenews"
+    if (hasFirebaseConfig) {
+        sourceSets {
+            main {
+                java.srcDir("src/firebase/java")
+            }
+        }
+    }
     defaultConfig {
         applicationId "com.pulsenews"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -110,6 +129,11 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+
+    if (hasFirebaseConfig) {
+        implementation(platform("com.google.firebase:firebase-bom:34.6.0"))
+        implementation("com.google.firebase:firebase-messaging")
+    }
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

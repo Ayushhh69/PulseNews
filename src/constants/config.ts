@@ -1,20 +1,23 @@
 /**
  * Application configuration constants.
  *
- * IMPORTANT: Replace API keys with your own before running.
- * - NewsAPI: https://newsapi.org/register
- * - GNews:   https://gnews.io/register
+ * The NewsAPI and GNews keys are NOT part of the app. They live in the
+ * NEWSAPI_KEY and GNEWS_KEY environment variables of the proxy (api/proxy.js),
+ * which adds them to each request. See .env.example and the README.
  */
 
 export const API_CONFIG = {
   NEWS_API: {
     BASE_URL: 'https://newsapi.org/v2',
-    API_KEY: '2fe5d199155743a6819c5f94c90b791b',
   },
   GNEWS: {
     BASE_URL: 'https://gnews.io/api/v4',
-    API_KEY: '3aedee7ecb4d54dd23c0883b87577a39',
   },
+  /**
+   * Where the proxy is deployed. Android and iOS call it by this absolute
+   * address; the web build calls the same-origin /api/proxy instead.
+   */
+  PROXY_BASE_URL: 'https://pulse-news-lac.vercel.app',
   /** Request timeout in milliseconds */
   TIMEOUT: 10000,
   /** Number of articles per page */
@@ -34,4 +37,10 @@ export const APP_CONFIG = {
   SEARCH_DEBOUNCE_MS: 300,
   /** Notification check interval (ms) - 5 minutes */
   NOTIFICATION_INTERVAL: 5 * 60 * 1000,
+  /**
+   * How often the web app looks for new articles on followed topics to
+   * notify about (ms) - 30 minutes. Each look is one search on each news
+   * service, so this is kept well inside the free plans' daily limits.
+   */
+  TOPIC_CHECK_INTERVAL: 30 * 60 * 1000,
 } as const;

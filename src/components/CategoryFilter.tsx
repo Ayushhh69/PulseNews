@@ -1,20 +1,23 @@
 /**
- * CategoryFilter - Horizontal scrollable category pills.
+ * CategoryFilter - The feed's sections as a typeset tab row.
+ * Scrolls sideways rather than wrapping; the current section carries the
+ * pigment underline.
  */
 import React, { memo, useCallback, useRef } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  StyleSheet,
-} from 'react-native';
+import { View, ScrollView, Pressable, StyleSheet } from 'react-native';
 import { CATEGORIES, type Category } from '../constants/categories';
 import { useTheme } from '../hooks/useTheme';
+import { layout, rule, space } from '../constants/colors';
+import AppText from './AppText';
 
 interface CategoryFilterProps {
   selectedCategory: string;
   onSelectCategory: (categoryId: string) => void;
+}
+
+interface WebPressState {
+  pressed: boolean;
+  hovered?: boolean;
 }
 
 const CategoryFilter: React.FC<CategoryFilterProps> = ({
@@ -29,33 +32,29 @@ const CategoryFilter: React.FC<CategoryFilterProps> = ({
       const isActive = category.id === selectedCategory;
 
       return (
-        <TouchableOpacity
+        <Pressable
           key={category.id}
-          style={[
+          accessibilityRole="tab"
+          accessibilityState={{ selected: isActive }}
+          style={state => [
             styles.pill,
             {
-              backgroundColor: isActive
-                ? colors.activePill
-                : colors.inactivePill,
-              borderColor: isActive ? colors.activePill : colors.border,
+              borderBottomColor: isActive ? colors.primary : colors.surface,
+              backgroundColor:
+                (state as WebPressState).hovered || state.pressed
+                  ? colors.surfaceElevated
+                  : colors.surface,
             },
           ]}
           onPress={() => onSelectCategory(category.id)}
-          activeOpacity={0.7}>
-          <Text style={styles.pillIcon}>{category.icon}</Text>
-          <Text
-            style={[
-              styles.pillText,
-              {
-                color: isActive
-                  ? colors.activePillText
-                  : colors.inactivePillText,
-                fontWeight: isActive ? '700' : '500',
-              },
-            ]}>
+        >
+          <AppText
+            variant="label"
+            color={isActive ? 'text' : 'inactivePillText'}
+          >
             {category.label}
-          </Text>
-        </TouchableOpacity>
+          </AppText>
+        </Pressable>
       );
     },
     [selectedCategory, colors, onSelectCategory],
@@ -66,8 +65,10 @@ const CategoryFilter: React.FC<CategoryFilterProps> = ({
       <ScrollView
         ref={scrollRef}
         horizontal
+        accessibilityRole="tablist"
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}>
+        contentContainerStyle={styles.scrollContent}
+      >
         {CATEGORIES.map(renderPill)}
       </ScrollView>
     </View>
@@ -76,28 +77,18 @@ const CategoryFilter: React.FC<CategoryFilterProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    borderBottomWidth: 1,
-    paddingVertical: 12,
+    borderBottomWidth: rule.hair,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    gap: 8,
+    gap: space.lg,
   },
   pill: {
-    flexDirection: 'row',
+    minHeight: layout.control,
+    minWidth: layout.control,
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 24,
-    borderWidth: 1,
-  },
-  pillIcon: {
-    fontSize: 14,
-    marginRight: 6,
-  },
-  pillText: {
-    fontSize: 13,
-    letterSpacing: 0.2,
+    justifyContent: 'center',
+    paddingHorizontal: 2,
+    borderBottomWidth: 2,
   },
 });
 

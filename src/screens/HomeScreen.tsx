@@ -1,118 +1,236 @@
 /**
  * HomeScreen - Main news feed with category filter and infinite scroll.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   View,
   FlatList,
   StyleSheet,
   StatusBar,
-  Text,
   RefreshControl,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../hooks/useTheme';
+import { useLayout } from '../hooks/useLayout';
 import { useAppDispatch } from '../hooks/useAppDispatch';
 import { useAppSelector } from '../hooks/useAppSelector';
+import { useEdition } from '../hooks/useEdition';
+import { useVisibleArticles } from '../hooks/useVisibleArticles';
+import { useListen } from '../hooks/useListen';
+import { feedCacheKey } from '../utils/cacheKeys';
+import { clusterArticles, type StoryCluster } from '../utils/deduplication';
+import { countryLabel, languageLabel } from '../constants/regions';
 import {
   fetchArticles,
   refreshArticles,
   setCategory,
 } from '../store/slices/newsSlice';
-import {
-  addBookmark,
-  removeBookmark,
-} from '../store/slices/bookmarksSlice';
+import { addBookmark, removeBookmark } from '../store/slices/bookmarksSlice';
 import { saveLastPosition } from '../store/slices/settingsSlice';
 import CategoryFilter from '../components/CategoryFilter';
 import ArticleCard from '../components/ArticleCard';
 import LoadingIndicator from '../components/LoadingIndicator';
 import EmptyState from '../components/EmptyState';
 import NotificationBanner from '../components/NotificationBanner';
+import AppText from '../components/AppText';
+import Rule from '../components/Rule';
+import Button from '../components/Button';
+import StatusNotice from '../components/StatusNotice';
+import NavRow from '../components/NavRow';
+import {
+  selectBriefingSeenDay,
+  selectBriefingTime,
+} from '../store/slices/preferencesSlice';
+import { isBriefingDue } from '../utils/briefing';
+import { layout, space } from '../constants/colors';
+import { describeFailure } from '../utils/feedError';
+import { formatClockTime } from '../utils/dateFormatter';
+import { newestTime, pickLatestToAnnounce } from '../utils/latestArticle';
 import type { Article } from '../types/article';
 import type { HomeScreenProps } from '../navigation/types';
 
 const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
+  const { isWide, columns, columnGap, itemWidth, container } = useLayout();
+  const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const flatListRef = useRef<FlatList>(null);
 
   // Redux state
   const {
-    articles,
+    articles: loadedArticles,
     page,
     hasMore,
     loading,
     loadingMore,
     refreshing,
     error,
+    errorKind,
+    lastUpdated,
+    activeSources,
+    skippedSources,
+    staleKind,
     selectedCategory,
   } = useAppSelector(state => state.news);
+  // Country and language of the news; part of every request and cache key
+  const edition = useEdition();
+  const listen = useListen();
+  const feedIdentity = feedCacheKey(selectedCategory, edition);
+  // Everything below works on the articles the reader may see: the loaded
+  // ones without those from muted publishers.
+  const articles = useVisibleArticles(loadedArticles, { feed: true });
+  const briefingTime = useAppSelector(selectBriefingTime);
+  const briefingSeenDay = useAppSelector(selectBriefingSeenDay);
+  const briefingDue = isBriefingDue(new Date(), briefingTime, briefingSeenDay);
   const bookmarks = useAppSelector(state => state.bookmarks.savedArticles);
   const lastScrollIndex = useAppSelector(
     state => state.settings.lastScrollIndex,
   );
   const lastCategory = useAppSelector(state => state.settings.lastCategory);
 
-  // Local state for notification simulation
+  // The article the Latest banner is announcing, and whether it is up
   const [showNotification, setShowNotification] = useState(false);
   const [notificationArticle, setNotificationArticle] =
     useState<Article | null>(null);
 
   // Bookmarked IDs set for O(1) lookup
-  const bookmarkedIds = new Set(bookmarks.map(b => b.id));
+  const bookmarkedIds = useMemo(
+    () => new Set(bookmarks.map(b => b.id)),
+    [bookmarks],
+  );
+
+  // One card per story: articles about the same story from different
+  // publishers are grouped, and the card says how many sources it has.
+  const stories = useMemo(() => clusterArticles(articles), [articles]);
+
+  // The front page: the newest story leads, the rest run as a ruled index.
+  const leadStory = stories.length > 0 ? stories[0] : null;
+  const indexStories = useMemo(() => stories.slice(1), [stories]);
 
   // ─── Initial Load ──────────────────────────────────────────
-  useEffect(() => {
-    // Restore last category on mount
-    if (lastCategory && lastCategory !== selectedCategory) {
-      dispatch(setCategory(lastCategory));
-    }
-  }, []);
 
-  // Fetch articles when category changes
-  useEffect(() => {
-    if (articles.length === 0 || loading) {
-      dispatch(fetchArticles({ category: selectedCategory, page: 1 }));
-    }
-  }, [selectedCategory]);
+  // What the settings slice held when the screen mounted. Both values keep
+  // changing afterwards (every scroll saves a new position), so the restore
+  // below reads the mount-time copies and runs once.
+  const initialCategoryRef = useRef(lastCategory);
+  const initialScrollIndexRef = useRef(lastScrollIndex);
+  const categoryRestoredRef = useRef(false);
+  const scrollRestoredRef = useRef(false);
+  const scrollRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Restore scroll position after articles load
+  // Load the feed: on mount and whenever the category changes. On mount the
+  // last category is restored first; that change re-runs this effect, which
+  // then fetches the restored category, so each category is asked for once.
+  useEffect(() => {
+    if (!categoryRestoredRef.current) {
+      categoryRestoredRef.current = true;
+      const initialCategory = initialCategoryRef.current;
+      if (initialCategory && initialCategory !== selectedCategory) {
+        dispatch(setCategory(initialCategory));
+        return;
+      }
+    }
+    dispatch(fetchArticles({ category: selectedCategory, page: 1, edition }));
+  }, [dispatch, selectedCategory, edition]);
+
+  // Restore scroll position once, after the first articles load
+  useEffect(() => {
+    if (scrollRestoredRef.current || stories.length === 0) {
+      return;
+    }
+    scrollRestoredRef.current = true;
+
+    const savedIndex = initialScrollIndexRef.current;
+    // The list holds the index rows (everything after the lead), laid out
+    // in `columns` columns, so the saved index is clamped to its row count.
+    const lastRow = Math.ceil((stories.length - 1) / columns) - 1;
+    if (savedIndex <= 0 || lastRow < 1) {
+      return;
+    }
+    // Small delay to ensure FlatList is rendered
+    scrollRestoreTimer.current = setTimeout(() => {
+      flatListRef.current?.scrollToIndex({
+        index: Math.min(savedIndex, lastRow),
+        animated: false,
+      });
+    }, 300);
+  }, [stories.length, columns]);
+
+  useEffect(
+    () => () => {
+      if (scrollRestoreTimer.current) {
+        clearTimeout(scrollRestoreTimer.current);
+      }
+    },
+    [],
+  );
+
+  // ─── Latest banner ─────────────────────────────────────────
+  // Announces the newest article in the feed, and only when it is newer than
+  // anything the reader has been shown: the first load of a category sets
+  // the baseline silently, and a later refresh that brings a newer story
+  // raises the banner. An article that was dismissed or opened from the
+  // banner is never announced again.
+  const seenUntilRef = useRef<number | null>(null);
+  const seenCategoryRef = useRef(feedIdentity);
+  const dismissedIdsRef = useRef(new Set<string>());
+  const bannerWasVisibleRef = useRef(false);
+
+  useEffect(() => {
+    if (articles.length === 0) {
+      return;
+    }
+    if (
+      seenUntilRef.current === null ||
+      seenCategoryRef.current !== feedIdentity
+    ) {
+      seenCategoryRef.current = feedIdentity;
+      seenUntilRef.current = newestTime(articles);
+      return;
+    }
+    const latest = pickLatestToAnnounce(
+      articles,
+      seenUntilRef.current,
+      dismissedIdsRef.current,
+    );
+    if (latest) {
+      setNotificationArticle(latest);
+      setShowNotification(true);
+    }
+  }, [articles, feedIdentity]);
+
+  // When the banner closes (dismissed, timed out or opened), its article
+  // counts as seen.
   useEffect(() => {
     if (
-      articles.length > 0 &&
-      lastScrollIndex > 0 &&
-      lastScrollIndex < articles.length
+      bannerWasVisibleRef.current &&
+      !showNotification &&
+      notificationArticle
     ) {
-      // Small delay to ensure FlatList is rendered
-      setTimeout(() => {
-        flatListRef.current?.scrollToIndex({
-          index: Math.min(lastScrollIndex, articles.length - 1),
-          animated: false,
-        });
-      }, 300);
-    }
-  }, [articles.length > 0 && lastScrollIndex > 0]);
-
-  // Simulate push notification
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (articles.length > 3) {
-        const randomArticle =
-          articles[Math.floor(Math.random() * Math.min(5, articles.length))];
-        setNotificationArticle(randomArticle);
-        setShowNotification(true);
+      dismissedIdsRef.current.add(notificationArticle.id);
+      const announcedTime = newestTime([notificationArticle]);
+      if (announcedTime !== null) {
+        seenUntilRef.current = Math.max(
+          seenUntilRef.current ?? 0,
+          announcedTime,
+        );
       }
-    }, 60000); // Every 60 seconds
-
-    return () => clearInterval(timer);
-  }, [articles]);
+    }
+    bannerWasVisibleRef.current = showNotification;
+  }, [showNotification, notificationArticle]);
 
   // ─── Handlers ──────────────────────────────────────────────
 
   const handleCategoryChange = useCallback(
     (categoryId: string) => {
+      // The load effect fetches when the category in the store changes.
       dispatch(setCategory(categoryId));
-      dispatch(fetchArticles({ category: categoryId, page: 1 }));
       flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
     },
     [dispatch],
@@ -121,6 +239,21 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const handleArticlePress = useCallback(
     (article: Article) => {
       navigation.navigate('ArticleDetail', { article });
+    },
+    [navigation],
+  );
+
+  // The stories as the card handlers see them, without re-creating the
+  // handlers (and re-rendering every card) each time a page is added
+  const storiesRef = useRef(stories);
+  storiesRef.current = stories;
+
+  const handleSourcesPress = useCallback(
+    (article: Article) => {
+      const story = storiesRef.current.find(s => s.id === article.id);
+      if (story) {
+        navigation.navigate('StorySources', { articles: story.articles });
+      }
     },
     [navigation],
   );
@@ -137,16 +270,27 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   );
 
   const handleRefresh = useCallback(() => {
-    dispatch(refreshArticles(selectedCategory));
-  }, [dispatch, selectedCategory]);
+    dispatch(refreshArticles({ category: selectedCategory, edition }));
+  }, [dispatch, selectedCategory, edition]);
 
   const handleLoadMore = useCallback(() => {
-    if (!loadingMore && hasMore && !loading) {
+    // After a failure the reader retries by hand; the list reaching its end
+    // again must not send another request on its own.
+    if (!loadingMore && hasMore && !loading && !error) {
       dispatch(
-        fetchArticles({ category: selectedCategory, page: page + 1 }),
+        fetchArticles({ category: selectedCategory, page: page + 1, edition }),
       );
     }
-  }, [dispatch, loadingMore, hasMore, loading, selectedCategory, page]);
+  }, [
+    dispatch,
+    loadingMore,
+    hasMore,
+    loading,
+    error,
+    selectedCategory,
+    page,
+    edition,
+  ]);
 
   const handleScrollEnd = useCallback(
     (event: any) => {
@@ -166,18 +310,30 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   // ─── Render Helpers ────────────────────────────────────────
 
   const renderItem = useCallback(
-    ({ item }: { item: Article }) => (
+    ({ item }: { item: StoryCluster<Article> }) => (
       <ArticleCard
-        article={item}
+        article={item.primary}
         onPress={handleArticlePress}
         onBookmarkPress={handleBookmarkPress}
-        isBookmarked={bookmarkedIds.has(item.id)}
+        isBookmarked={bookmarkedIds.has(item.primary.id)}
+        width={itemWidth}
+        sourceCount={item.sources.length}
+        onSourcesPress={handleSourcesPress}
       />
     ),
-    [handleArticlePress, handleBookmarkPress, bookmarkedIds],
+    [
+      handleArticlePress,
+      handleBookmarkPress,
+      handleSourcesPress,
+      bookmarkedIds,
+      itemWidth,
+    ],
   );
 
-  const keyExtractor = useCallback((item: Article) => item.id, []);
+  const keyExtractor = useCallback(
+    (item: StoryCluster<Article>) => item.id,
+    [],
+  );
 
   const renderFooter = useCallback(() => {
     if (loadingMore) {
@@ -186,49 +342,112 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     if (!hasMore && articles.length > 0) {
       return (
         <View style={styles.endMessage}>
-          <Text style={[styles.endMessageText, { color: colors.textTertiary }]}>
-            You're all caught up! 🎉
-          </Text>
+          <AppText variant="meta" color="textTertiary">
+            You’re all caught up.
+          </AppText>
         </View>
       );
     }
     return null;
-  }, [loadingMore, hasMore, articles.length, colors]);
+  }, [loadingMore, hasMore, articles.length]);
 
   const renderEmpty = useCallback(() => {
     if (loading) return null;
     if (error) {
+      const failure = describeFailure(errorKind ?? 'unavailable');
       return (
         <EmptyState
-          icon="⚠️"
-          title="Something went wrong"
-          message={error}
-          actionLabel="Try Again"
+          title={failure.title}
+          message={failure.advice}
+          actionLabel="Try again"
           onAction={() =>
-            dispatch(fetchArticles({ category: selectedCategory, page: 1 }))
+            dispatch(
+              fetchArticles({ category: selectedCategory, page: 1, edition }),
+            )
           }
         />
       );
     }
     return (
       <EmptyState
-        icon="📰"
         title="No articles found"
         message="There are no articles available for this category right now."
         actionLabel="Refresh"
         onAction={handleRefresh}
       />
     );
-  }, [loading, error, selectedCategory, dispatch, handleRefresh]);
+  }, [
+    loading,
+    error,
+    errorKind,
+    selectedCategory,
+    edition,
+    dispatch,
+    handleRefresh,
+  ]);
+
+  // ─── Feed status ───────────────────────────────────────────
+
+  const statusText = (() => {
+    const parts: string[] = [];
+    if (lastUpdated && staleKind) {
+      // The request failed; these are the articles kept on the device
+      parts.push(
+        `${
+          staleKind === 'offline'
+            ? 'You are offline.'
+            : staleKind === 'rateLimited'
+            ? 'The news services’ limit for today is reached.'
+            : 'The news services did not answer.'
+        } Showing the feed kept at ${formatClockTime(lastUpdated)}.`,
+      );
+    } else if (lastUpdated) {
+      parts.push(`Updated ${formatClockTime(lastUpdated)}.`);
+    }
+    if (skippedSources?.includes('newsapi')) {
+      // NewsAPI serves US headlines in English only; it was not asked
+      parts.push(
+        `${countryLabel(edition.country)}, ${languageLabel(
+          edition.language,
+        )}: headlines from GNews.`,
+      );
+    } else if (articles.length > 0 && activeSources.length === 1) {
+      parts.push(
+        activeSources[0] === 'newsapi'
+          ? 'Only NewsAPI answered; GNews did not.'
+          : 'Only GNews answered; NewsAPI did not.',
+      );
+    }
+    return parts.join(' ');
+  })();
+
+  const refreshFailure =
+    error && articles.length > 0
+      ? describeFailure(errorKind ?? 'unavailable')
+      : null;
 
   const renderHeader = useCallback(
-    () => (
-      <CategoryFilter
-        selectedCategory={selectedCategory}
-        onSelectCategory={handleCategoryChange}
-      />
-    ),
-    [selectedCategory, handleCategoryChange],
+    () =>
+      leadStory ? (
+        <ArticleCard
+          variant="lead"
+          wide={isWide}
+          article={leadStory.primary}
+          onPress={handleArticlePress}
+          onBookmarkPress={handleBookmarkPress}
+          isBookmarked={bookmarkedIds.has(leadStory.primary.id)}
+          sourceCount={leadStory.sources.length}
+          onSourcesPress={handleSourcesPress}
+        />
+      ) : null,
+    [
+      leadStory,
+      isWide,
+      handleArticlePress,
+      handleBookmarkPress,
+      handleSourcesPress,
+      bookmarkedIds,
+    ],
   );
 
   // ─── Main Render ───────────────────────────────────────────
@@ -240,30 +459,111 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         backgroundColor={colors.background}
       />
 
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-        <Text style={[styles.headerTitle, { color: colors.text }]}>
-          Pulse
-        </Text>
-        <Text style={[styles.headerSubtitle, { color: colors.primary }]}>
-          News
-        </Text>
+      {/* Masthead: on a wide screen the tab bar carries it */}
+      {!isWide && (
+        <View
+          style={{ paddingTop: insets.top, backgroundColor: colors.surface }}
+        >
+          <View style={[styles.header, container]}>
+            <AppText variant="display" headingLevel={1}>
+              Pulse
+            </AppText>
+            <AppText variant="display" style={styles.headerSubtitle}>
+              News
+            </AppText>
+            <View style={styles.headerSpace} />
+            <Button
+              variant="quiet"
+              label="Settings"
+              style={styles.edge}
+              onPress={() =>
+                navigation.navigate('SettingsTab', { screen: 'SettingsHome' })
+              }
+            />
+          </View>
+          <Rule />
+        </View>
+      )}
+
+      <View style={container}>
+        <CategoryFilter
+          selectedCategory={selectedCategory}
+          onSelectCategory={handleCategoryChange}
+        />
+
+        {/* Feed status: when it was fetched, and the way to fetch it again */}
+        <View style={styles.statusRow}>
+          <AppText
+            variant="meta"
+            color="textTertiary"
+            style={styles.statusText}
+            accessibilityLiveRegion="polite"
+          >
+            {statusText}
+          </AppText>
+          <View style={styles.statusActions}>
+          <Button
+            variant="quiet"
+            label={refreshing ? 'Refreshing' : 'Refresh'}
+            accessibilityLabel="Refresh the feed"
+            disabled={refreshing || loading}
+            onPress={handleRefresh}
+          />
+          {!briefingDue ? (
+            <Button
+              variant="quiet"
+              label="Briefing"
+              accessibilityLabel="Open today’s briefing"
+              onPress={() => navigation.navigate('Briefing')}
+            />
+          ) : null}
+          {listen.available && stories.length > 0 ? (
+            <Button
+              variant="quiet"
+              label="Listen"
+              accessibilityLabel="Listen to these headlines: read the articles aloud in order"
+              onPress={() =>
+                listen.playQueue(storiesRef.current.map(s => s.primary))
+              }
+            />
+          ) : null}
+          </View>
+        </View>
+
+        {briefingDue ? (
+          <NavRow
+            label="Today’s briefing is ready"
+            detail="Top headlines and your topics"
+            onPress={() => navigation.navigate('Briefing')}
+          />
+        ) : null}
+
+        {refreshFailure && (
+          <StatusNotice
+            tone="error"
+            title={refreshFailure.title}
+            message={`${refreshFailure.advice} The articles below are from the last successful update.`}
+            actions={[{ label: 'Try again', onPress: handleRefresh }]}
+          />
+        )}
       </View>
 
       {loading && articles.length === 0 ? (
-        <>
-          {renderHeader()}
-          <LoadingIndicator variant="skeleton" count={3} />
-        </>
+        <View style={container}>
+          <LoadingIndicator variant="skeleton" count={4} />
+        </View>
       ) : (
         <FlatList
           ref={flatListRef}
-          data={articles}
+          key={`feed-${columns}`}
+          data={indexStories}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
+          numColumns={columns}
+          columnWrapperStyle={columns > 1 ? { gap: columnGap } : undefined}
           ListHeaderComponent={renderHeader}
           ListFooterComponent={renderFooter}
-          ListEmptyComponent={renderEmpty}
+          ListEmptyComponent={stories.length === 0 ? renderEmpty : null}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.5}
           onMomentumScrollEnd={handleScrollEnd}
@@ -282,7 +582,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           windowSize={5}
           initialNumToRender={5}
           updateCellsBatchingPeriod={100}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, container]}
           showsVerticalScrollIndicator={false}
           onScrollToIndexFailed={info => {
             // Graceful fallback if scroll-to-index fails
@@ -299,7 +599,7 @@ const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       {/* Notification Banner */}
       <NotificationBanner
         visible={showNotification}
-        title="Breaking News"
+        title="Latest"
         message={notificationArticle?.title || ''}
         onPress={() => {
           if (notificationArticle) {
@@ -319,31 +619,36 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: -0.5,
+    paddingTop: space.sm,
+    paddingBottom: space.xs,
   },
   headerSubtitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    marginLeft: 4,
-    letterSpacing: -0.5,
+    marginLeft: space.xs,
+  },
+  headerSpace: {
+    flex: 1,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: layout.control,
+  },
+  statusText: {
+    flex: 1,
+  },
+  edge: {
+    marginRight: -space.xs,
+  },
+  statusActions: {
+    flexDirection: 'row',
+    // The last label, not its padding, meets the column edge.
+    marginRight: -space.xs,
   },
   listContent: {
-    paddingBottom: 20,
+    paddingBottom: space.xl,
   },
   endMessage: {
-    paddingVertical: 24,
-    alignItems: 'center',
-  },
-  endMessageText: {
-    fontSize: 14,
+    paddingVertical: space.lg,
   },
 });
 

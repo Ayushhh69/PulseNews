@@ -4,11 +4,52 @@
  */
 import { newsApiClient, withRetry } from './apiClient';
 import { API_CONFIG } from '../constants/config';
+import { cacheAgeOf, staleAgeOf } from './cacheHeaders';
+
+/** Present only when the proxy served an older copy */
+const staleField = (
+  headers: unknown,
+): { staleSeconds?: number; ageSeconds?: number } => {
+  const stale = staleAgeOf(headers);
+  const age = cacheAgeOf(headers);
+  return {
+    ...(stale === null ? {} : { staleSeconds: stale }),
+    ...(age > 0 ? { ageSeconds: age } : {}),
+  };
+};
 import type { Article } from '../types/article';
 import type { NewsApiResponse } from '../types/api';
 import { generateArticleId } from '../utils/deduplication';
+import {
+  newsApiSearchExtras,
+  type SearchOptions,
+} from '../utils/searchOptions';
+import {
+  DEFAULT_EDITION,
+  newsApiHeadlineParams,
+  newsApiSearchParams,
+  type Edition,
+} from '../constants/regions';
 
-const API_KEY = API_CONFIG.NEWS_API.API_KEY;
+/** One page from a service. `skipped` marks a request that was not sent. */
+export interface ServiceResult {
+  articles: Article[];
+  totalResults: number;
+  received: number;
+  /** Age of the answer when the proxy served an older copy of it */
+  staleSeconds?: number;
+  /** Age of the answer when it came from the proxy's cache at all */
+  ageSeconds?: number;
+  /** NewsAPI cannot serve this edition, so it was not asked */
+  skipped?: boolean;
+}
+
+const SKIPPED: ServiceResult = {
+  articles: [],
+  totalResults: 0,
+  received: 0,
+  skipped: true,
+};
 
 /**
  * Map category names to NewsAPI-compatible values.
@@ -55,17 +96,21 @@ export async function getTopHeadlines(
   category: string = 'general',
   page: number = 1,
   pageSize: number = API_CONFIG.PAGE_SIZE,
-): Promise<{ articles: Article[]; totalResults: number }> {
+  edition: Edition = DEFAULT_EDITION,
+): Promise<ServiceResult> {
+  const region = newsApiHeadlineParams(edition);
+  if (!region) {
+    return SKIPPED;
+  }
   return withRetry(async () => {
     const response = await newsApiClient.get<NewsApiResponse>(
       '/top-headlines',
       {
         params: {
           category: mapCategory(category),
-          country: 'us',
+          country: region.country,
           page,
           pageSize,
-          apiKey: API_KEY,
         },
       },
     );
@@ -77,6 +122,8 @@ export async function getTopHeadlines(
     return {
       articles,
       totalResults: response.data.totalResults || 0,
+      received: (response.data.articles || []).length,
+      ...staleField(response.headers),
     };
   });
 }
@@ -88,16 +135,21 @@ export async function searchArticles(
   query: string,
   page: number = 1,
   pageSize: number = API_CONFIG.PAGE_SIZE,
-): Promise<{ articles: Article[]; totalResults: number }> {
+  edition: Edition = DEFAULT_EDITION,
+  options?: SearchOptions,
+): Promise<ServiceResult> {
+  const region = newsApiSearchParams(edition);
+  if (!region) {
+    return SKIPPED;
+  }
   return withRetry(async () => {
     const response = await newsApiClient.get<NewsApiResponse>('/everything', {
       params: {
         q: query,
-        sortBy: 'publishedAt',
-        language: 'en',
+        ...newsApiSearchExtras(options),
+        language: region.language,
         page,
         pageSize,
-        apiKey: API_KEY,
       },
     });
 
@@ -108,6 +160,8 @@ export async function searchArticles(
     return {
       articles,
       totalResults: response.data.totalResults || 0,
+      received: (response.data.articles || []).length,
+      ...staleField(response.headers),
     };
   });
 }

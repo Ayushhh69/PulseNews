@@ -1,7 +1,13 @@
 /**
  * Date formatting utilities using date-fns.
  */
-import { formatDistanceToNow, format, isToday, isYesterday, parseISO } from 'date-fns';
+import {
+  formatDistanceToNow,
+  format,
+  isToday,
+  isYesterday,
+  parseISO,
+} from 'date-fns';
 
 /**
  * Format a date string into a human-readable relative time.
@@ -22,6 +28,17 @@ export function formatArticleDate(dateString: string): string {
     return format(date, 'MMM d, yyyy');
   } catch {
     return 'Unknown date';
+  }
+}
+
+/**
+ * Format a moment as a clock time, for "Updated 3:45 PM".
+ */
+export function formatClockTime(timestamp: number): string {
+  try {
+    return format(new Date(timestamp), 'h:mm a');
+  } catch {
+    return '';
   }
 }
 

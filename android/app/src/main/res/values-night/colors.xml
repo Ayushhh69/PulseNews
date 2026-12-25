@@ -1,0 +1,7 @@
+<resources>
+    <!-- Home-screen widget (dark) -->
+    <color name="widget_surface">#FF1B1A18</color>
+    <color name="widget_text">#FFF2EFE9</color>
+    <color name="widget_text_secondary">#FFB5B0A8</color>
+    <color name="widget_accent">#FFFF8A80</color>
+</resources>

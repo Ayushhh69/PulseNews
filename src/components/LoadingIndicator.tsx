@@ -1,38 +1,41 @@
 /**
  * LoadingIndicator - Loading states for lists and screens.
- * Includes skeleton card placeholder for initial loads.
+ * The skeleton is drawn in the shape of what is coming: ruled index rows,
+ * each a few lines of type beside a small plate.
  */
 import React, { memo, useEffect, useRef } from 'react';
-import {
-  View,
-  ActivityIndicator,
-  StyleSheet,
-  Animated,
-} from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Animated } from 'react-native';
 import { useTheme } from '../hooks/useTheme';
+import { useReducedMotion } from '../hooks/useReducedMotion';
+import { radius, rule, space } from '../constants/colors';
 
 interface LoadingIndicatorProps {
-  /** Show skeleton cards (for initial load) or spinner (for load more) */
+  /** Show skeleton rows (for initial load) or spinner (for load more) */
   variant?: 'skeleton' | 'spinner';
-  /** Number of skeleton cards to show */
+  /** Number of skeleton rows to show */
   count?: number;
 }
 
-/** Skeleton card placeholder that shimmers */
+/** Skeleton row placeholder that pulses, and holds still under reduced motion */
 const SkeletonCard: React.FC = () => {
   const { colors } = useTheme();
-  const opacity = useRef(new Animated.Value(0.3)).current;
+  const reducedMotion = useReducedMotion();
+  const opacity = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
+    if (reducedMotion) {
+      opacity.setValue(1);
+      return;
+    }
     const animation = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, {
-          toValue: 1,
+          toValue: 0.45,
           duration: 800,
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
-          toValue: 0.3,
+          toValue: 1,
           duration: 800,
           useNativeDriver: true,
         }),
@@ -40,57 +43,27 @@ const SkeletonCard: React.FC = () => {
     );
     animation.start();
     return () => animation.stop();
-  }, [opacity]);
+  }, [opacity, reducedMotion]);
+
+  const block = { backgroundColor: colors.skeleton };
 
   return (
     <Animated.View
       style={[
         styles.skeletonCard,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-          opacity,
-        },
-      ]}>
-      {/* Image placeholder */}
-      <View
-        style={[styles.skeletonImage, { backgroundColor: colors.skeleton }]}
-      />
-      {/* Content placeholders */}
+        { borderBottomColor: colors.border, opacity },
+      ]}
+    >
       <View style={styles.skeletonContent}>
         <View style={styles.skeletonMetaRow}>
-          <View
-            style={[
-              styles.skeletonSource,
-              { backgroundColor: colors.skeleton },
-            ]}
-          />
-          <View
-            style={[
-              styles.skeletonDate,
-              { backgroundColor: colors.skeleton },
-            ]}
-          />
+          <View style={[styles.skeletonSource, block]} />
+          <View style={[styles.skeletonDate, block]} />
         </View>
-        <View
-          style={[
-            styles.skeletonTitle,
-            { backgroundColor: colors.skeleton },
-          ]}
-        />
-        <View
-          style={[
-            styles.skeletonTitleShort,
-            { backgroundColor: colors.skeleton },
-          ]}
-        />
-        <View
-          style={[
-            styles.skeletonDescription,
-            { backgroundColor: colors.skeleton },
-          ]}
-        />
+        <View style={[styles.skeletonTitle, block]} />
+        <View style={[styles.skeletonTitleShort, block]} />
+        <View style={[styles.skeletonDescription, block]} />
       </View>
+      <View style={[styles.skeletonImage, block]} />
     </Animated.View>
   );
 };
@@ -103,7 +76,11 @@ const LoadingIndicator: React.FC<LoadingIndicatorProps> = ({
 
   if (variant === 'skeleton') {
     return (
-      <View style={styles.skeletonContainer}>
+      <View
+        style={styles.skeletonContainer}
+        accessibilityRole="progressbar"
+        accessibilityLabel="Loading articles"
+      >
         {Array.from({ length: count }).map((_, index) => (
           <SkeletonCard key={index} />
         ))}
@@ -113,64 +90,68 @@ const LoadingIndicator: React.FC<LoadingIndicatorProps> = ({
 
   return (
     <View style={styles.spinnerContainer}>
-      <ActivityIndicator size="small" color={colors.primary} />
+      <ActivityIndicator
+        size="small"
+        color={colors.primary}
+        accessibilityLabel="Loading more articles"
+      />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   spinnerContainer: {
-    paddingVertical: 20,
+    paddingVertical: space.lg,
     alignItems: 'center',
   },
   skeletonContainer: {
-    paddingTop: 8,
+    paddingTop: space.xs,
   },
   skeletonCard: {
-    marginHorizontal: 16,
-    marginVertical: 8,
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: 'hidden',
+    flexDirection: 'row',
+    gap: space.md,
+    paddingVertical: space.md,
+    borderBottomWidth: rule.hair,
   },
   skeletonImage: {
-    width: '100%',
-    height: 120,
+    width: 96,
+    height: 96,
+    borderRadius: radius.card,
   },
   skeletonContent: {
-    padding: 16,
+    flex: 1,
   },
   skeletonMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: space.sm,
   },
   skeletonSource: {
-    width: 80,
+    width: 96,
     height: 12,
-    borderRadius: 6,
+    borderRadius: radius.card,
   },
   skeletonDate: {
-    width: 60,
+    width: 64,
     height: 12,
-    borderRadius: 6,
+    borderRadius: radius.card,
   },
   skeletonTitle: {
     width: '100%',
     height: 16,
-    borderRadius: 8,
-    marginBottom: 8,
+    borderRadius: radius.card,
+    marginBottom: space.xs,
   },
   skeletonTitleShort: {
     width: '70%',
     height: 16,
-    borderRadius: 8,
-    marginBottom: 12,
+    borderRadius: radius.card,
+    marginBottom: space.sm,
   },
   skeletonDescription: {
     width: '90%',
     height: 12,
-    borderRadius: 6,
+    borderRadius: radius.card,
   },
 });
 

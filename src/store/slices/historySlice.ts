@@ -48,10 +48,21 @@ const historySlice = createSlice({
       state.readArticleIds = [];
       state.recentlyViewed = [];
     },
+    /** Put a cleared history back (the undo of clearHistory) */
+    restoreHistory(
+      state,
+      action: PayloadAction<{
+        readArticleIds: string[];
+        recentlyViewed: Article[];
+      }>,
+    ) {
+      state.readArticleIds = action.payload.readArticleIds;
+      state.recentlyViewed = action.payload.recentlyViewed;
+    },
   },
 });
 
-export const { markAsRead, addToRecentlyViewed, clearHistory } =
+export const { markAsRead, addToRecentlyViewed, clearHistory, restoreHistory } =
   historySlice.actions;
 
 // ─── Selectors ─────────────────────────────────────────────────

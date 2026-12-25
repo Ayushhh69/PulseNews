@@ -5,17 +5,16 @@
 export interface Category {
   id: string;
   label: string;
-  icon: string; // Emoji icon for display
 }
 
 export const CATEGORIES: Category[] = [
-  { id: 'general', label: 'General', icon: '🌍' },
-  { id: 'business', label: 'Business', icon: '💼' },
-  { id: 'technology', label: 'Technology', icon: '💻' },
-  { id: 'science', label: 'Science', icon: '🔬' },
-  { id: 'health', label: 'Health', icon: '🏥' },
-  { id: 'sports', label: 'Sports', icon: '⚽' },
-  { id: 'entertainment', label: 'Entertainment', icon: '🎬' },
+  { id: 'general', label: 'General' },
+  { id: 'business', label: 'Business' },
+  { id: 'technology', label: 'Technology' },
+  { id: 'science', label: 'Science' },
+  { id: 'health', label: 'Health' },
+  { id: 'sports', label: 'Sports' },
+  { id: 'entertainment', label: 'Entertainment' },
 ];
 
 export const DEFAULT_CATEGORY = 'general';

@@ -1,20 +1,38 @@
 /**
  * ArticleDetailScreen - Full article view with bookmark, share, and open in browser.
  */
-import React, { useEffect, useCallback } from 'react';
+import React, { useEffect, useCallback, useRef, useState } from 'react';
 import {
-  View, Text, Image, ScrollView, TouchableOpacity, Linking, Share,
-  StyleSheet, StatusBar, Dimensions,
+  View,
+  Image,
+  ScrollView,
+  Linking,
+  StyleSheet,
+  StatusBar,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../hooks/useTheme';
+import { useLayout } from '../hooks/useLayout';
 import { useAppDispatch } from '../hooks/useAppDispatch';
 import { useAppSelector } from '../hooks/useAppSelector';
 import { addBookmark, removeBookmark } from '../store/slices/bookmarksSlice';
 import { markAsRead, addToRecentlyViewed } from '../store/slices/historySlice';
 import { formatDetailDate } from '../utils/dateFormatter';
+import { shareArticle } from '../utils/share';
 import type { Article } from '../types/article';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import AppText from '../components/AppText';
+import Button from '../components/Button';
+import Rule from '../components/Rule';
+import ArticleQuickActions from '../components/ArticleQuickActions';
+import ArticleSummary from '../components/ArticleSummary';
+import ArticleBody from '../components/ArticleBody';
+import ArticleOrganise from '../components/ArticleOrganise';
+import { selectDataSaver } from '../store/slices/settingsSlice';
+import { readingMinutes } from '../utils/text';
+import { useOfflineCopy } from '../hooks/useOfflineCopy';
+import { useListen } from '../hooks/useListen';
+import { selectIsListeningTo } from '../store/slices/listenSlice';
+import { layout, radius, rule, space } from '../constants/colors';
 
 interface Props {
   route: { params: { article: Article } };
@@ -23,6 +41,8 @@ interface Props {
 
 const ArticleDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   const { colors } = useTheme();
+  const { gutter, isWide } = useLayout();
+  const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const article = route.params.article;
 
@@ -45,103 +65,213 @@ const ArticleDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   }, [dispatch, article, isBookmarked]);
 
   const handleOpenInBrowser = useCallback(async () => {
-    try { await Linking.openURL(article.url); } catch { /* ignore */ }
+    try {
+      await Linking.openURL(article.url);
+    } catch {
+      /* ignore */
+    }
   }, [article.url]);
 
+  // The copy kept on the device when the article is saved
+  const offline = useOfflineCopy(article.id);
+  const textOnly = useAppSelector(selectDataSaver);
+  const imageUri = textOnly ? null : offline.image ?? article.imageUrl;
+  // Only the full text kept on the device can be timed; an excerpt cannot
+  const minutes = readingMinutes(isBookmarked ? offline.text : null);
+
+  // Listen mode: read this article aloud, or stop reading it
+  const listen = useListen();
+  const isListening = useAppSelector(state =>
+    selectIsListeningTo(state, article.id),
+  );
+  const offlineText = isBookmarked ? offline.text : null;
+  const handleListen = useCallback(() => {
+    if (isListening) {
+      listen.stop();
+    } else {
+      listen.playArticle(article, offlineText);
+    }
+  }, [listen, isListening, article, offlineText]);
+
+  // A photograph that fails to load is left out rather than shown empty
+  const [imageFailed, setImageFailed] = useState(false);
+
+  // What the last Share press did, shown for a few seconds
+  const [shareNote, setShareNote] = useState<'copied' | 'failed' | null>(null);
+  const shareTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (shareTimer.current) {
+        clearTimeout(shareTimer.current);
+      }
+    },
+    [],
+  );
+
   const handleShare = useCallback(async () => {
-    try {
-      await Share.share({ message: `${article.title}\n\n${article.url}`, title: article.title });
-    } catch { /* ignore */ }
+    const outcome = await shareArticle(article);
+    if (outcome === 'copied' || outcome === 'failed') {
+      if (shareTimer.current) {
+        clearTimeout(shareTimer.current);
+      }
+      setShareNote(outcome);
+      shareTimer.current = setTimeout(() => setShareNote(null), 4000);
+    }
   }, [article]);
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: colors.background, paddingTop: insets.top },
+      ]}
+    >
+      <StatusBar
+        barStyle={colors.statusBar}
+        backgroundColor={colors.background}
+      />
       <ScrollView showsVerticalScrollIndicator={false} bounces={true}>
-        {/* Hero Image */}
-        {article.imageUrl ? (
-          <View style={styles.imageContainer}>
-            <Image source={{ uri: article.imageUrl }} style={styles.heroImage} resizeMode="cover" />
-            <View style={styles.imageOverlay} />
+        {/* The reading column: one measure, centred */}
+        <View style={[styles.content, { paddingHorizontal: gutter }]}>
+          {/* Back Button */}
+          <View style={styles.topRow}>
+            <Button
+              variant="quiet"
+              label="Back"
+              accessibilityLabel="Back to the list"
+              style={styles.back}
+              onPress={() => navigation.goBack()}
+            />
           </View>
-        ) : (
-          <View style={[styles.imagePlaceholder, { backgroundColor: colors.primary }]}>
-            <Text style={styles.placeholderEmoji}>📰</Text>
-          </View>
-        )}
 
-        {/* Back Button */}
-        <TouchableOpacity
-          style={[styles.backButton, { backgroundColor: 'rgba(0,0,0,0.4)' }]}
-          onPress={() => navigation.goBack()}>
-          <Text style={styles.backIcon}>←</Text>
-        </TouchableOpacity>
-
-        {/* Content */}
-        <View style={[styles.content, { backgroundColor: colors.background }]}>
-          {/* Source badge */}
-          <View style={[styles.sourceBadge, { backgroundColor: colors.primaryLight }]}>
-            <Text style={[styles.sourceText, { color: colors.primary }]}>{article.source}</Text>
-          </View>
+          {/* Source */}
+          <AppText variant="label" style={styles.sourceText}>
+            {article.source}
+          </AppText>
 
           {/* Title */}
-          <Text style={[styles.title, { color: colors.text }]}>{article.title}</Text>
+          <AppText
+            variant={isWide ? 'headline' : 'statement'}
+            headingLevel={1}
+            style={styles.title}
+          >
+            {article.title}
+          </AppText>
 
           {/* Meta */}
           <View style={styles.metaRow}>
             {article.author && (
-              <Text style={[styles.author, { color: colors.textSecondary }]}>By {article.author}</Text>
+              <AppText variant="meta" color="textSecondary">
+                By {article.author}
+              </AppText>
             )}
-            <Text style={[styles.date, { color: colors.textTertiary }]}>
+            <AppText variant="meta" color="textTertiary">
               {formatDetailDate(article.publishedAt)}
-            </Text>
+              {minutes ? `, ${minutes} min read` : ''}
+            </AppText>
           </View>
+
+          {/* Photograph */}
+          {imageUri && !imageFailed ? (
+            <Image
+              source={{ uri: imageUri }}
+              onError={() => setImageFailed(true)}
+              style={[
+                styles.heroImage,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: colors.skeleton,
+                },
+              ]}
+              resizeMode="cover"
+              accessibilityIgnoresInvertColors
+            />
+          ) : null}
 
           {/* Action buttons */}
           <View style={styles.actionRow}>
-            <TouchableOpacity
-              style={[styles.actionButton, { backgroundColor: isBookmarked ? colors.primary : colors.surface, borderColor: colors.border }]}
-              onPress={handleBookmark}>
-              <Text style={styles.actionIcon}>{isBookmarked ? '🔖' : '🏷️'}</Text>
-              <Text style={[styles.actionText, { color: isBookmarked ? colors.primaryText : colors.text }]}>
-                {isBookmarked ? 'Saved' : 'Save'}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.actionButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              onPress={handleShare}>
-              <Text style={styles.actionIcon}>📤</Text>
-              <Text style={[styles.actionText, { color: colors.text }]}>Share</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.actionButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              onPress={handleOpenInBrowser}>
-              <Text style={styles.actionIcon}>🌐</Text>
-              <Text style={[styles.actionText, { color: colors.text }]}>Open</Text>
-            </TouchableOpacity>
+            <Button
+              variant="quiet"
+              selected={isBookmarked}
+              label={isBookmarked ? 'Saved' : 'Save'}
+              testID="article-save"
+              style={styles.actionButton}
+              onPress={handleBookmark}
+            />
+            <Button
+              variant="quiet"
+              label={shareNote === 'copied' ? 'Link copied' : 'Share'}
+              style={styles.actionButton}
+              onPress={handleShare}
+            />
+            {listen.available ? (
+              <Button
+                variant="quiet"
+                selected={isListening}
+                label={isListening ? 'Stop' : 'Listen'}
+                accessibilityLabel={
+                  isListening
+                    ? 'Stop reading this article aloud'
+                    : 'Read this article aloud'
+                }
+                style={styles.actionButton}
+                onPress={handleListen}
+              />
+            ) : null}
           </View>
 
+          {shareNote === 'failed' && (
+            <AppText
+              variant="meta"
+              color="error"
+              accessibilityRole="alert"
+              style={styles.shareNote}
+            >
+              This browser could not share or copy the link. Use Open and copy
+              the address from there.
+            </AppText>
+          )}
+
           {/* Divider */}
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <Rule />
+
+          {/* Three-bullet AI summary */}
+          <ArticleSummary article={article} fullText={offline.text} />
 
           {/* Article Content */}
-          <Text style={[styles.articleContent, { color: colors.text }]}>
-            {article.content || article.description || 'No content available.'}
-          </Text>
+          <ArticleBody
+            article={article}
+            entry={isBookmarked ? offline.entry : null}
+            offlineText={isBookmarked ? offline.text : null}
+          />
 
           {/* Read Full Article */}
-          <TouchableOpacity
-            style={[styles.readFullButton, { backgroundColor: colors.primary }]}
-            onPress={handleOpenInBrowser}>
-            <Text style={[styles.readFullText, { color: colors.primaryText }]}>
-              Read Full Article →
-            </Text>
-          </TouchableOpacity>
+          <Button
+            variant="primary"
+            label={`Read at ${article.source}`}
+            accessibilityLabel={`Read the full article at ${article.source}, in the browser`}
+            style={styles.readFullButton}
+            onPress={handleOpenInBrowser}
+          />
+
+          {/* Lists and the reader's note */}
+          <Rule />
+          <View style={styles.quickActions}>
+            <ArticleOrganise article={article} isSaved={isBookmarked} />
+          </View>
+
+          {/* Follow a topic, mute the publisher */}
+          <Rule />
+          <View style={styles.quickActions}>
+            <ArticleQuickActions article={article} />
+          </View>
 
           {/* API Source indicator */}
-          <Text style={[styles.apiSource, { color: colors.textTertiary }]}>
-            Source: {article.apiSource === 'newsapi' ? 'NewsAPI' : 'GNews'}
-          </Text>
+          <AppText variant="meta" color="textTertiary" style={styles.apiSource}>
+            Supplied by {article.apiSource === 'newsapi' ? 'NewsAPI' : 'GNews'}.
+            The article belongs to {article.source}.
+          </AppText>
         </View>
       </ScrollView>
     </View>
@@ -150,42 +280,45 @@ const ArticleDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  imageContainer: { position: 'relative' },
-  heroImage: { width: SCREEN_WIDTH, height: 280 },
-  imageOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.15)',
+  content: {
+    width: '100%',
+    maxWidth: layout.measure + space.xl * 2,
+    alignSelf: 'center',
+    paddingBottom: space.xl,
   },
-  imagePlaceholder: { width: SCREEN_WIDTH, height: 200, justifyContent: 'center', alignItems: 'center' },
-  placeholderEmoji: { fontSize: 64 },
-  backButton: {
-    position: 'absolute', top: 48, left: 16, width: 40, height: 40,
-    borderRadius: 20, justifyContent: 'center', alignItems: 'center',
+  back: {
+    marginLeft: -space.xs,
   },
-  backIcon: { color: '#FFFFFF', fontSize: 22, fontWeight: '700' },
-  content: { padding: 20, marginTop: -20, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-  sourceBadge: { alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, marginBottom: 12 },
-  sourceText: { fontSize: 13, fontWeight: '700' },
-  title: { fontSize: 24, fontWeight: '800', lineHeight: 32, letterSpacing: -0.5, marginBottom: 12 },
-  metaRow: { marginBottom: 16 },
-  author: { fontSize: 14, marginBottom: 4 },
-  date: { fontSize: 13 },
-  actionRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
-  actionButton: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    paddingVertical: 12, borderRadius: 12, borderWidth: 1, gap: 6,
+  topRow: {
+    flexDirection: 'row',
+    paddingTop: space.md,
+    paddingBottom: space.lg,
   },
-  actionIcon: { fontSize: 16 },
-  actionText: { fontSize: 13, fontWeight: '600' },
-  divider: { height: 1, marginBottom: 20 },
-  articleContent: { fontSize: 16, lineHeight: 26, letterSpacing: 0.2, marginBottom: 24 },
-  readFullButton: { paddingVertical: 16, borderRadius: 14, alignItems: 'center', marginBottom: 16 },
-  readFullText: { fontSize: 16, fontWeight: '700' },
-  apiSource: { fontSize: 11, textAlign: 'center', marginBottom: 40 },
+  sourceText: { marginBottom: space.xs },
+  title: { marginBottom: space.sm },
+  metaRow: { gap: space.xxs, marginBottom: space.lg },
+  heroImage: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: radius.card,
+    borderWidth: rule.hair,
+    marginBottom: space.lg,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: space.sm,
+    marginLeft: -space.xs,
+    marginBottom: space.sm,
+  },
+  actionButton: {},
+  shareNote: { marginBottom: space.md },
+  readFullButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: space.lg,
+    marginBottom: space.md,
+  },
+  quickActions: { marginTop: space.lg, marginBottom: space.lg },
+  apiSource: { marginBottom: space.md },
 });
 
 export default ArticleDetailScreen;

@@ -11,6 +11,35 @@ import type { ApiError } from '../types/api';
 import { Platform } from 'react-native';
 
 /**
+ * Where the proxy lives: same origin on the web, the deployed site on
+ * Android and iOS.
+ */
+export function proxyOrigin(): string {
+  return Platform.OS === 'web' ? '' : API_CONFIG.PROXY_BASE_URL;
+}
+
+/**
+ * Build the proxy URL for an upstream request. The upstream URL, with its
+ * query parameters, travels in `targetUrl`; the proxy adds the API key.
+ */
+export function buildProxyUrl(
+  upstreamUrl: string,
+  params?: Record<string, unknown> | null,
+  origin: string = proxyOrigin(),
+): string {
+  const query = Object.entries(params ?? {})
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(
+      ([key, value]) =>
+        `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`,
+    )
+    .join('&');
+  const separator = upstreamUrl.includes('?') ? '&' : '?';
+  const target = query ? `${upstreamUrl}${separator}${query}` : upstreamUrl;
+  return `${origin}/api/proxy?targetUrl=${encodeURIComponent(target)}`;
+}
+
+/**
  * Create a pre-configured Axios instance.
  */
 function createApiClient(baseURL: string): AxiosInstance {
@@ -22,39 +51,26 @@ function createApiClient(baseURL: string): AxiosInstance {
     },
   });
 
-  // Request interceptor for logging in dev and Vercel proxy rewrite
+  // Request interceptor for logging in dev and the proxy rewrite
   client.interceptors.request.use(
     (config: InternalAxiosRequestConfig) => {
-      // Intercept and proxy requests if running on the web
-      if (Platform.OS === 'web') {
-        const url = config.url || '';
-        const base = config.baseURL || '';
-        const fullPath = url.startsWith('http') ? url : `${base}${url}`;
+      // Every request goes through the proxy, which holds the API keys
+      const url = config.url || '';
+      const base = config.baseURL || '';
+      const fullPath = url.startsWith('http') ? url : `${base}${url}`;
 
-        try {
-          const targetUrlObj = new URL(fullPath);
-          
-          // Manually append Axios params to the URL so they get passed to the proxy
-          if (config.params) {
-            Object.keys(config.params).forEach(key => {
-              if (config.params[key] !== undefined) {
-                targetUrlObj.searchParams.append(key, config.params[key]);
-              }
-            });
-            // Clear Axios params to prevent double-appending
-            config.params = {};
-          }
-
-          // Rewrite the request to hit the local proxy
-          config.baseURL = ''; 
-          config.url = `/api/proxy?targetUrl=${encodeURIComponent(targetUrlObj.toString())}`;
-        } catch (e) {
-          console.warn('[API] Failed to construct proxy URL:', e);
-        }
-      }
+      config.baseURL = '';
+      config.url = buildProxyUrl(fullPath, config.params);
+      // The params are part of targetUrl now; clear them so Axios does not
+      // append them to the proxy URL as well
+      config.params = {};
 
       if (__DEV__) {
-        console.log(`[API] ${config.method?.toUpperCase()} ${config.baseURL || ''}${config.url}`);
+        console.log(
+          `[API] ${config.method?.toUpperCase()} ${config.baseURL || ''}${
+            config.url
+          }`,
+        );
       }
       return config;
     },
@@ -63,7 +79,19 @@ function createApiClient(baseURL: string): AxiosInstance {
 
   // Response interceptor for error normalization
   client.interceptors.response.use(
-    response => response,
+    response => {
+      // Both services answer in JSON. Anything else (an HTML page from a
+      // missing proxy, an empty body) is a failure, not an empty feed.
+      if (response.data === null || typeof response.data !== 'object') {
+        const badResponse: ApiError = {
+          message: 'The news service returned an unexpected response.',
+          code: 'BAD_RESPONSE',
+          source: 'network',
+        };
+        return Promise.reject(badResponse);
+      }
+      return response;
+    },
     (error: AxiosError) => {
       const apiError = normalizeError(error);
       return Promise.reject(apiError);
@@ -81,7 +109,10 @@ function normalizeError(error: AxiosError): ApiError {
     // Server responded with error status
     const data = error.response.data as Record<string, string> | undefined;
     return {
-      message: data?.message || `Server error: ${error.response.status}`,
+      message:
+        data?.message ||
+        data?.error ||
+        `Server error: ${error.response.status}`,
       code: error.response.status.toString(),
       source: 'network',
     };
@@ -102,6 +133,23 @@ function normalizeError(error: AxiosError): ApiError {
 }
 
 /**
+ * Whether trying again could help. A refused request (a bad key, a quota,
+ * a rate limit) or a malformed answer will fail the same way, and retrying
+ * a rate-limited service only spends more of its allowance.
+ */
+export function isRetryable(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('code' in error)) {
+    return true;
+  }
+  const code = String((error as { code: unknown }).code);
+  if (code === 'BAD_RESPONSE') {
+    return false;
+  }
+  const status = Number(code);
+  return !(status >= 400 && status < 500);
+}
+
+/**
  * Execute a function with retry logic.
  */
 export async function withRetry<T>(
@@ -114,6 +162,9 @@ export async function withRetry<T>(
       return await fn();
     } catch (error) {
       lastError = error;
+      if (!isRetryable(error)) {
+        break;
+      }
       if (attempt < maxRetries) {
         // Exponential backoff: 1s, 2s, 4s...
         await new Promise<void>(resolve =>

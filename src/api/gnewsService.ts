@@ -4,11 +4,31 @@
  */
 import { gnewsClient, withRetry } from './apiClient';
 import { API_CONFIG } from '../constants/config';
+import { cacheAgeOf, staleAgeOf } from './cacheHeaders';
+
+/** Present only when the proxy served an older copy */
+const staleField = (
+  headers: unknown,
+): { staleSeconds?: number; ageSeconds?: number } => {
+  const stale = staleAgeOf(headers);
+  const age = cacheAgeOf(headers);
+  return {
+    ...(stale === null ? {} : { staleSeconds: stale }),
+    ...(age > 0 ? { ageSeconds: age } : {}),
+  };
+};
 import type { Article } from '../types/article';
 import type { GNewsResponse } from '../types/api';
 import { generateArticleId } from '../utils/deduplication';
-
-const API_KEY = API_CONFIG.GNEWS.API_KEY;
+import {
+  gnewsSearchExtras,
+  type SearchOptions,
+} from '../utils/searchOptions';
+import {
+  DEFAULT_EDITION,
+  gnewsParams,
+  type Edition,
+} from '../constants/regions';
 
 /**
  * Map category to GNews-compatible topic.
@@ -50,23 +70,28 @@ function transformArticle(
 
 /**
  * Fetch top headlines by category.
- * GNews uses `max` instead of `pageSize` and doesn't support pagination directly.
- * We simulate pagination by using the `from` and `to` date params.
+ * GNews uses `max` where NewsAPI uses `pageSize`, and pages with `page`.
  */
 export async function getTopHeadlines(
   category: string = 'general',
   page: number = 1,
   max: number = API_CONFIG.PAGE_SIZE,
-): Promise<{ articles: Article[]; totalResults: number }> {
+  edition: Edition = DEFAULT_EDITION,
+): Promise<{
+  articles: Article[];
+  totalResults: number;
+  received: number;
+  staleSeconds?: number;
+  ageSeconds?: number;
+}> {
   return withRetry(async () => {
     const response = await gnewsClient.get<GNewsResponse>('/top-headlines', {
       params: {
-        topic: mapCategory(category),
-        lang: 'en',
+        // GNews documents this parameter as `category`
+        category: mapCategory(category),
+        ...gnewsParams(edition),
         max,
-        apikey: API_KEY,
-        // GNews free tier limited to 10 articles per request
-        // We handle "pagination" at the aggregator level
+        page,
       },
     });
 
@@ -77,6 +102,8 @@ export async function getTopHeadlines(
     return {
       articles,
       totalResults: response.data.totalArticles || 0,
+      received: (response.data.articles || []).length,
+      ...staleField(response.headers),
     };
   });
 }
@@ -88,14 +115,23 @@ export async function searchArticles(
   query: string,
   page: number = 1,
   max: number = API_CONFIG.PAGE_SIZE,
-): Promise<{ articles: Article[]; totalResults: number }> {
+  edition: Edition = DEFAULT_EDITION,
+  options?: SearchOptions,
+): Promise<{
+  articles: Article[];
+  totalResults: number;
+  received: number;
+  staleSeconds?: number;
+  ageSeconds?: number;
+}> {
   return withRetry(async () => {
     const response = await gnewsClient.get<GNewsResponse>('/search', {
       params: {
         q: query,
-        lang: 'en',
+        ...gnewsParams(edition),
+        ...gnewsSearchExtras(options),
         max,
-        apikey: API_KEY,
+        page,
       },
     });
 
@@ -106,6 +142,8 @@ export async function searchArticles(
     return {
       articles,
       totalResults: response.data.totalArticles || 0,
+      received: (response.data.articles || []).length,
+      ...staleField(response.headers),
     };
   });
 }

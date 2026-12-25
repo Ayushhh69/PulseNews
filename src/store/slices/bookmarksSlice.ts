@@ -37,11 +37,41 @@ const bookmarksSlice = createSlice({
     clearAllBookmarks(state) {
       state.savedArticles = [];
     },
+    /**
+     * Put removed bookmarks back where they were (the undo of a removal).
+     * Each entry keeps its original bookmarkedAt and returns to its old
+     * index; one that is already saved again is skipped.
+     */
+    restoreBookmarks(
+      state,
+      action: PayloadAction<{ article: BookmarkedArticle; index: number }[]>,
+    ) {
+      const entries = [...action.payload].sort((a, b) => a.index - b.index);
+      for (const { article, index } of entries) {
+        if (state.savedArticles.some(a => a.id === article.id)) {
+          continue;
+        }
+        const position = Math.max(
+          0,
+          Math.min(index, state.savedArticles.length),
+        );
+        state.savedArticles.splice(position, 0, article);
+      }
+    },
+    /** Replace the list from a backup that was merged with it */
+    bookmarksRestored(state, action: PayloadAction<BookmarkedArticle[]>) {
+      state.savedArticles = action.payload;
+    },
   },
 });
 
-export const { addBookmark, removeBookmark, clearAllBookmarks } =
-  bookmarksSlice.actions;
+export const {
+  bookmarksRestored,
+  addBookmark,
+  removeBookmark,
+  clearAllBookmarks,
+  restoreBookmarks,
+} = bookmarksSlice.actions;
 
 // ─── Selectors ─────────────────────────────────────────────────
 

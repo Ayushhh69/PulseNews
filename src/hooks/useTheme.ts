@@ -6,14 +6,18 @@ import { useColorScheme } from 'react-native';
 import { useMemo } from 'react';
 import { useAppSelector } from './useAppSelector';
 import { LightTheme, DarkTheme, ThemeColors } from '../constants/colors';
+import { selectTextSize, TEXT_SCALE } from '../store/slices/settingsSlice';
 
 interface ThemeResult {
   colors: ThemeColors;
   isDark: boolean;
+  /** Multiplier for reading text, from the text size setting */
+  textScale: number;
 }
 
 export function useTheme(): ThemeResult {
   const darkModeSetting = useAppSelector(state => state.settings.darkMode);
+  const textSize = useAppSelector(selectTextSize);
   const systemScheme = useColorScheme();
 
   const result = useMemo<ThemeResult>(() => {
@@ -28,8 +32,9 @@ export function useTheme(): ThemeResult {
     return {
       colors: isDark ? DarkTheme : LightTheme,
       isDark,
+      textScale: TEXT_SCALE[textSize],
     };
-  }, [darkModeSetting, systemScheme]);
+  }, [darkModeSetting, systemScheme, textSize]);
 
   return result;
 }

@@ -3,8 +3,63 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="PulseNews gathers the day’s headlines from NewsAPI and GNews into one calm feed you can follow, search and save from." />
     <title>PulseNews</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#FAF7EF" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0C1210" media="(prefers-color-scheme: dark)" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@700&family=Instrument+Sans:wght@400;500&display=swap" rel="stylesheet" />
     <style>
+      /* Hallmark · shape: app screen · genre: modern-minimal · theme: Dose (deal 1/3, seed calm-news-reader-app-ee30·fbf78c1a·2026-12-25·r0) · redesign: full
+       * nav: four tabs as plain words (bottom on a phone, beside the wordmark from 900px), Settings one level down behind a link · signature: the headline, the only heavy type in a row, on warm paper with one green · states: loading, empty, error, offline, full · dose: white ground, flat (no plastic bands, no window light: the screens are for reading), plus a derived night colourway for the app's light/dark/system setting
+       * axes: light/grotesk-sans/chromatic-green · posture: restrained · contrast: pass · modes: light+dark · finish-review: subagent · 8 findings · 7 resolved 1 partial · gap: none · v2.0.0 */
+      /* Hallmark · pre-emit critique: P4 H5 E4 S3 R5 V5 · weakest: S, a quiet reader can look like any quiet reader; the warm paper against green-black ink and the single pharmacy green are what is left to carry it, and the blackletter masthead, the double rule and the third face were cut to get there */
+      /* Hallmark · waive 26b · no :active or :disabled rule in this CSS, the app's controls are React Native Pressables · Button.tsx and the Pressable rows draw pressed, hover, selected and disabled from the theme tokens in their style functions, which the static tier cannot read */
+      /* Hallmark · dismissed F25 · the feed scrolls inside the app's own list, so the 375 capture holds one window of rows and the 1440 capture another; no row is hidden on a phone */
+      /* Hallmark · answered F26 · the heads that end on a stub are publishers' headlines; the web shell sets text-wrap: balance on headings and no headline is rewritten */
+      /* Hallmark · dismissed F1 · the straight quotes reported in the screens are JSX attribute delimiters, and the ones in headlines are the publishers' own text */
+      /* Hallmark · dropped the blackletter masthead, the double rule and the Grenze statement face · the owner asked for aesthetic and minimalistic; the wordmark is now the display grotesk at title size and rules are single hairlines */
+      /* Hallmark · dismissed kept · the figures reported gone, 10:36am and 42minutes, are the feed's "Updated" clock time and one article's age; both move with the minute of the capture and nothing was removed */
+      /* Hallmark · reworded the "PulseNews" label over the first-run heading to the wordmark "Pulse News" · 54, small type announcing a heading; the wordmark is the one legal form */
+      /* Hallmark · dropped DM Mono, the theme's outlier · the reader has no dose or timetable column; times stay in the body face with tabular figures, which keeps the screens to two faces */
+      /* The web shell. The app itself is styled by React Native StyleSheet
+         objects that read src/constants/colors.ts; this block holds the same
+         tokens for what only CSS can reach: the page ground before the app
+         mounts, the keyboard focus ring, text selection, the scrollbar and
+         reduced motion. */
+      :root {
+        color-scheme: light;
+        --color-paper: oklch(97.6% 0.011 88);
+        --color-ink: oklch(21% 0.025 170);
+        --color-muted: oklch(47% 0.024 165);
+        --color-accent: oklch(46% 0.12 160);
+        --color-accent-ink: oklch(99% 0.006 160);
+        --color-focus: oklch(45% 0.14 160);
+        --font-body: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+      }
+      [data-mode="dark"] {
+        color-scheme: dark;
+        --color-paper: oklch(17.5% 0.01 170);
+        --color-ink: oklch(93% 0.01 160);
+        --color-muted: oklch(72% 0.02 165);
+        --color-accent: oklch(76% 0.11 160);
+        --color-accent-ink: oklch(16% 0.02 165);
+        --color-focus: oklch(78% 0.12 160);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-mode]) {
+          color-scheme: dark;
+          --color-paper: oklch(17.5% 0.01 170);
+          --color-ink: oklch(93% 0.01 160);
+          --color-muted: oklch(72% 0.02 165);
+          --color-accent: oklch(76% 0.11 160);
+          --color-accent-ink: oklch(16% 0.02 165);
+          --color-focus: oklch(78% 0.12 160);
+        }
+      }
       /* Ensure the React Native app fills the entire screen */
       html, body, #root {
         width: 100%;
@@ -14,17 +69,54 @@
         display: flex;
         flex-direction: column;
       }
-      /* Optional: Basic dark mode background default to prevent white flash */
+      html, body {
+        overflow-x: clip;
+      }
+      html {
+        scrollbar-color: var(--color-muted) var(--color-paper);
+      }
       body {
-        background-color: #000;
+        background-color: var(--color-paper);
+        color: var(--color-ink);
+        font-family: var(--font-body);
+        -webkit-font-smoothing: antialiased;
+        font-synthesis: none;
+        caret-color: var(--color-accent);
       }
       #root {
         display: flex;
         flex: 1;
       }
+      ::selection {
+        background: color-mix(in oklab, var(--color-accent) 22%, transparent);
+        color: var(--color-ink);
+      }
+      :focus-visible {
+        outline: 2px solid var(--color-focus);
+        outline-offset: 2px;
+      }
+      input:focus-visible, textarea:focus-visible {
+        outline-offset: -2px;
+      }
+      /* React Native Web sets text in [dir="auto"] blocks; headings carry a role. */
+      h1, h2, h3, [role="heading"] {
+        text-wrap: balance;
+      }
+      [dir="auto"] {
+        text-wrap: pretty;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+      }
     </style>
   </head>
   <body>
+    <noscript>PulseNews needs JavaScript to load the news feed.</noscript>
     <div id="root"></div>
     <script type="module" src="/index.web.js"></script>
   </body>

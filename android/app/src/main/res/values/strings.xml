@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">PulseNews</string>
+    <string name="widget_name">Top headlines</string>
+    <string name="widget_description">The top headlines PulseNews last loaded. Tap one to read it.</string>
+    <string name="widget_heading">PULSE NEWS</string>
+    <string name="widget_empty">Open PulseNews to load headlines</string>
+    <string name="widget_updated">Updated %1$s</string>
 </resources>

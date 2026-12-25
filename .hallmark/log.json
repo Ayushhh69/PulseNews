@@ -1,0 +1,62 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "dose",
+  "axes": "light/grotesk-sans/chromatic-green",
+  "hero": "none",
+  "nav": "four word tabs, Settings one level down",
+  "footer": "none",
+  "imagery": "live article photographs",
+  "photos": [],
+  "entry": "index.html",
+  "fingerprint": "wordmark and word tabs, lead story, hairline-ruled rows, no cards",
+  "sections": [
+   "onboarding",
+   "today",
+   "briefing",
+   "for you",
+   "search",
+   "saved",
+   "lists",
+   "article",
+   "settings"
+  ],
+  "signature": "the headline as the only heavy type",
+  "waived": [
+   "26b"
+  ],
+  "prompt": "a calm news reader app for daily reading; minimal, calm, restrained",
+  "date": "2026-12-25"
+ },
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "vellum",
+  "axes": "light/blackletter/cool",
+  "hero": "none",
+  "nav": "kept shell, typeset tab row",
+  "footer": "none",
+  "imagery": "live article photographs",
+  "photos": [],
+  "entry": "index.html",
+  "fingerprint": "masthead over double rule, lead story, ruled index",
+  "sections": [
+   "feed",
+   "search",
+   "saved",
+   "article",
+   "settings"
+  ],
+  "signature": "the front page",
+  "waived": [
+   "26b"
+  ],
+  "prompt": "a news reader app for daily reading",
+  "date": "2026-12-24"
+ }
+]
